@@ -320,6 +320,42 @@
     }
   }
 
+
+  // 判讀報告：歷史分布 + 使用者提供的日期彈性，不預測未來價格
+  var reportState = null;
+  function updateReport(){
+    if(!reportState)return;
+    var s=reportState;
+    var set=function(id,t){document.getElementById(id).textContent=t;};
+    set('reportRoute',s.origin+' → '+s.dest);
+    set('reportMeta','來回機票｜'+s.cat+'｜'+s.month+'｜'+s.n+' 筆歷史紀錄');
+    set('reportPrice',fmtTWD(s.price));set('reportMedian',fmtTWD(Math.round(s.median)));
+    var diff=s.median?((s.price/s.median-1)*100):0;
+    document.getElementById('reportBarFill').style.width=Math.max(3,Math.min(100,100-Math.max(0,diff)*2))+'%';
+    set('reportComparison',Math.abs(diff)<.05?'你查到的價格與歷史中位數相同':('你查到的價格比歷史中位數'+(diff>0?'高':'低')+'約 '+Math.abs(diff).toFixed(1)+'%'));
+    var label=s.pct>=75?'低於多數歷史價格':s.pct>=40?'接近歷史平均': '高於多數歷史價格';
+    set('reportVerdict',label);
+    set('reportInterpretation',s.n<10?'這組條件只有 '+s.n+' 筆紀錄，樣本較少，建議搭配其他日期與航空公司比較':s.pct>=75?'這個價格相對有競爭力，但仍需確認航班時間、行李與退改條件':s.pct>=40?'目前沒有明顯偏高或偏低的訊號，可以進一步比較相近日期與航班條件':'這個價格在目前樣本中相對偏高，若行程有彈性，可以再比較其他日期');
+    var date=document.getElementById('reportDeparture').value;
+    var flex=document.getElementById('reportFlex').value;
+    var days=null;
+    if(date){var now=new Date();now.setHours(0,0,0,0);var target=new Date(date+'T00:00:00');days=Math.round((target-now)/86400000);}
+    var risk='等待促銷有機會遇到更低價格，但也可能漲價、失去理想時段，或遇到優惠不適用你的出發日期';
+    var detail='此提醒是一般訂票風險說明，不是根據歷史資料推估的漲跌機率';
+    if(days!==null){
+      if(days<0){risk='預計出發日已過，請重新選擇日期';}
+      else if(days<=14){risk='距離出發只剩 '+days+' 天，等待可能壓縮可選航班與訂票時間';}
+      else if(days<=30){risk='距離出發約 '+days+' 天，若時間固定，等待時要留意理想航班是否仍有座位';}
+      else{risk='距離出發約 '+days+' 天，可以繼續觀察價格，但不保證未來會更便宜';}
+    }
+    if(flex==='fixed')detail='你的日期固定，建議把航班時間與可接受價格一起納入決定，避免只等最低價';
+    else if(flex==='flexible')detail='日期可調整，可以比較前後幾天的票價，通常比只盯同一天更有參考價值';
+    set('reportRisk',risk);set('reportRiskDetail',detail);
+    set('reportAction',s.pct>=75?'若航班條件符合預算，可以考慮購買；想再觀察也可以先設定 Google Flights 價格追蹤': '先比較前後幾天的票價，並利用 Google Flights 設定追蹤；若價格已符合預算，也可以考慮購買，不必追求絕對最低價');
+  }
+  document.getElementById('reportDeparture').addEventListener('change',updateReport);
+  document.getElementById('reportFlex').addEventListener('change',updateReport);
+
   document.getElementById('checkBtn').addEventListener('click', function(){
     var destName = select.value;
     var priceVal = parseFloat(document.getElementById('priceInput').value);
@@ -452,6 +488,21 @@
       '<td>' + fmtTWD(Math.round(p75)) + '</td>' +
       '<td>' + fmtTWD(max) + '</td>' +
       '<td style="font-weight:700;color:var(' + v.varName + ')">' + fmtTWD(priceVal) + '</td></tr>';
+
+    reportState={origin:currentOrigin==='all'?'不限出發地':currentOrigin,dest:destName,cat:CAT_LABEL[currentCategory],month:currentMonth==='all'?'不限月份':MONTH_LABEL[currentMonth]+(monthFellBack?'（已改用不限月份資料）':''),n:n,price:priceVal,median:p50,pct:pct};
+    updateReport();
+
+    // GA4: count successful price comparisons separately from page views.
+    // Do not send raw fare or any personal information to Analytics.
+    if (typeof window.gtag === 'function') {
+      window.gtag('event', 'flight_radar_price_check', {
+        destination: destName,
+        origin: currentOrigin,
+        airline_type: currentCategory,
+        departure_month: currentMonth,
+        sample_size: n
+      });
+    }
 
     // Result is fully rendered above -- only now do we fire the anonymous
     // logging call, so a slow/failed Supabase write can never delay or
